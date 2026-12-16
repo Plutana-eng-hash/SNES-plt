@@ -1,21 +1,42 @@
 # SNES-plt
 
-A portable Windows management application based on [Hakchi2 CE](https://github.com/TeamShinkansen/Hakchi2-CE).
+SNES-plt is a portable Windows frontend for managing a Nintendo SNES Classic Edition, built on the device-management code from [Hakchi2 CE](https://github.com/TeamShinkansen/Hakchi2-CE).
+
+## Current target
+
+- Nintendo SNES Classic Edition / Super Famicom Classic.
+- Windows 10/11 x64.
+- USB data connection to the console (a charge-only cable will not work).
+
+## Portable application
+
+The GitHub Actions workflow builds `SNES-plt.exe` and publishes `SNES-plt-portable.zip`. Extract the ZIP and run the EXE. The portable package creates these folders beside the application:
+
+- `games/` — game files staged for management.
+- `backups/` — console backups; keep copies somewhere else too.
+- `firmware/` — user-supplied firmware/update images.
+- `modules/` — add-on packages.
+- `logs/` — diagnostic logs.
+
+The underlying Hakchi application already provides game import, library management, synchronization, console communication, kernel backup/restore, and compatible module installation. Device operations remain model- and mode-dependent; follow the in-app instructions and do not unplug the console during writes.
 
 ## Build
 
-The GitHub Actions workflow in `.github/workflows/portable-build.yml` imports the upstream source (including its submodules), restores NuGet packages, builds on a Windows runner, and publishes a portable ZIP artifact.
+1. Open **Actions → SNES-plt portable build**.
+2. Select **Run workflow** (or push to `main`).
+3. Wait for the Windows build to finish.
+4. Download the `SNES-plt-portable` artifact and extract it.
 
-Run it from **Actions → SNES-plt portable build → Run workflow**. The workflow also runs on pushes to `main`.
+The workflow imports the Hakchi2 CE source and required submodules, applies SNES-plt application branding, restores packages, builds the Windows Forms application, and packages the portable output.
 
-## Device use
+## Firmware and recovery safety
 
-Connect a supported NES/SNES Classic or other supported mini console with a data-capable USB cable. Device detection and supported operations depend on the console model, driver, and required boot/recovery mode. Back up the original kernel before making firmware changes.
+SNES-plt uses Hakchi-compatible kernel and module workflows; it does not ship a replacement console firmware image. Back up the original kernel before modifying the console. Only use firmware and modules intended for the exact SNES Classic hardware/region. A wrong image or interrupted flash can make the console unbootable. Keep the original backup outside the console and do not proceed if the application cannot identify the connected device correctly.
 
-## Games and firmware
+## Games
 
-Use legally obtained game dumps. Firmware/kernel operations can modify console storage; follow the application's backup and recovery prompts. Do not disconnect the console during a write or flash operation.
+Import games you own or have the legal right to use. Game compatibility, file formats, metadata, and artwork depend on the console's supported emulators and the underlying Hakchi tools.
 
-## Upstream attribution and licensing
+## Upstream source and notices
 
-This project incorporates TeamShinkansen's Hakchi2 CE source and its submodules. Upstream copyright, license, and attribution notices are retained. See the upstream project for its licensing terms and history: https://github.com/TeamShinkansen/Hakchi2-CE
+This project incorporates Hakchi2 CE by Team Shinkansen and its dependencies. Upstream license, copyright, and attribution notices are retained. See the upstream project and included notices for terms: https://github.com/TeamShinkansen/Hakchi2-CE
