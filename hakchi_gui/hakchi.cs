@@ -426,116 +426,94 @@ namespace com.clusterrr.hakchi_gui
 
         public static void Shell_OnDisconnected()
         {
-            // Transport callbacks can arrive while the transports are being shut down.
-            // Never assume that the shell collection still contains its placeholder.
-            Shell = shells.FirstOrDefault();
+            Shell = shells.First();
             MemoryStats.Clear();
             clearProperties();
             OnDisconnected();
 
-            // Re-enable discovery transports so either USB or network can reconnect.
-            foreach (var shell in shells.ToArray())
-            {
-                try { shell.Enabled = true; }
-                catch (Exception ex) { Trace.WriteLine("Could not re-enable connection transport: " + ex.Message); }
-            }
+            // reenable all shells
+            shells.ForEach(shell => shell.Enabled = true);
         }
 
         public static void Shell_OnConnected(ISystemShell caller)
         {
-            if (caller == null)
-            {
-                Trace.WriteLine("Ignoring connection callback with no transport.");
-                return;
-            }
-
-            // Publish the transport immediately so status/UI can report a detected device,
-            // even if optional firmware inspection fails on an older or partially booted unit.
+            // set calling shell as current used shell and disable others
             Shell = caller;
-            Connected = false;
-            CanInteract = false;
-            CanSync = false;
-            DetectedConsoleType = ConsoleType.Unknown;
-
+            shells.ForEach(shell => { if (shell != caller) shell.Enabled = false; });
             try
             {
-                if (!caller.IsOnline)
-                    throw new IOException("The detected device transport is no longer online.");
+                if (!Shell.IsOnline)
+                {
+                    throw new IOException("Shell connection should be online!");
+                }
 
-                IsMdPartitioning = caller.Execute("hakchi ismdPartitioning") == 0;
-                MinimalMemboot = caller.Execute("source /hakchi/config; [ \"$cf_memboot\" = \"y\" ]") == 0;
+                IsMdPartitioning = Shell.Execute("hakchi ismdPartitioning") == 0;
 
-                string hardwareId = caller.ExecuteSimple("hakchi hwid", 3000, false);
-                UniqueID = (hardwareId ?? string.Empty).Replace(" ", "").Trim();
-                Trace.WriteLine("Detected device unique ID: " + (string.IsNullOrEmpty(UniqueID) ? "(not reported)" : UniqueID));
+                DetectedConsoleType = ConsoleType.Unknown;
 
+                MinimalMemboot = Shell.Execute("source /hakchi/config; [ \"$cf_memboot\" = \"y\" ]") == 0;
+                UniqueID = Shell.ExecuteSimple("hakchi hwid").Replace(" ", "");
+                Trace.WriteLine($"Detected device unique ID: {UniqueID}");
+
+                // execution stops here for a minimal memboot
                 if (!MinimalMemboot)
                 {
-                    string versionText = caller.ExecuteSimple("source /var/version && echo \"$bootVersion $kernelVersion $hakchiVersion\"", 3000, false);
-                    string[] versions = (versionText ?? string.Empty).Split(new[] { ' ', '\\r', '\\n', '\\t' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (versions.Length >= 3)
+                    var versionExists = Shell.ExecuteSimple("[ -f /var/version ] && echo \"yes\"", 2000, false) == "yes";
+                    if (versionExists)
                     {
+                        var versions = Shell.ExecuteSimple("source /var/version && echo \"$bootVersion $kernelVersion $hakchiVersion\"", 2000, true).Split(' ');
                         RawBootVersion = versions[0];
                         RawKernelVersion = versions[1];
                         RawScriptVersion = versions[2];
                         Trace.WriteLine($"Detected versions: boot {RawBootVersion}, kernel {RawKernelVersion}, script {RawScriptVersion}");
+
                         CanInteract = !SystemRequiresReflash() && !SystemRequiresRootfsUpdate();
                     }
                     else
                     {
-                        Trace.WriteLine("Firmware version data is unavailable or incomplete; device remains connected in limited mode.");
                         RawBootVersion = "1.0.0";
                         RawKernelVersion = "3.4.112-00";
                         RawScriptVersion = "v1.0.0-000";
+                        Trace.WriteLine("Detected versions: severely outdated!");
+
                         CanInteract = false;
                     }
 
                     if (CanInteract)
                     {
+                        // disable sync on legacy clovershell
                         CanSync = !(caller is ClovershellConnection);
-                        SystemCode = caller.ExecuteSimple("hakchi eval 'echo \"$sftype-$sfregion\"'", 3000, false).Trim();
+
+                        // detect console firmware/type
+                        SystemCode = Shell.ExecuteSimple("hakchi eval 'echo \"$sftype-$sfregion\"'", 2000, true).Trim();
                         if (SystemCodeToConsoleType.ContainsKey(SystemCode))
                             DetectedConsoleType = SystemCodeToConsoleType[SystemCode];
+                        CustomFirmwareLoaded = Shell.ExecuteSimple("hakchi currentFirmware", 2000, true) != "_nand_";
 
-                        CustomFirmwareLoaded = caller.ExecuteSimple("hakchi currentFirmware", 3000, false) != "_nand_";
-                        RemoteGameSyncPath = caller.ExecuteSimple("hakchi findGameSyncStorage", 3000, false).Trim();
-                        OriginalGamesPath = caller.ExecuteSimple("hakchi get gamepath", 3000, false).Trim();
-                        RootFsPath = caller.ExecuteSimple("hakchi get rootfs", 3000, false).Trim();
-                        SquashFsPath = caller.ExecuteSimple("hakchi get squashfs", 3000, false).Trim();
+                        // detect basic paths
+                        RemoteGameSyncPath = Shell.ExecuteSimple("hakchi findGameSyncStorage", 2000, true).Trim();
+                        OriginalGamesPath = Shell.ExecuteSimple("hakchi get gamepath", 2000, true).Trim();
+                        RootFsPath = Shell.ExecuteSimple("hakchi get rootfs", 2000, true).Trim();
+                        SquashFsPath = Shell.ExecuteSimple("hakchi get squashfs", 2000, true).Trim();
 
+                        // load config
                         ConfigIni.SetConfigDictionary(LoadConfig());
+
+                        // calculate stats
                         MemoryStats.Refresh();
                     }
                 }
-                else
-                {
-                    Trace.WriteLine("Device is running minimal memboot; connected with limited functionality.");
-                }
+
+                // chain to other OnConnected events
+                Connected = Shell.IsOnline;
+                OnConnected(caller);
             }
             catch (Exception ex)
             {
-                // A failed metadata probe must not leave the UI stuck in its old
-                // disconnected state. Keep the live transport, disable risky actions.
-                Trace.WriteLine("Device inspection failed; connection retained in limited mode: " + ex.Message + ex.StackTrace);
+                Trace.WriteLine(ex.Message + ex.StackTrace);
                 CanInteract = false;
-                CanSync = false;
+                MinimalMemboot = false;
             }
-
-            Connected = caller.IsOnline;
-            if (Connected)
-            {
-                // Only now stop the competing transport. If inspection was incomplete,
-                // the active transport is still valid and can be used for diagnostics.
-                foreach (var shell in shells.ToArray())
-                {
-                    if (shell == caller) continue;
-                    try { shell.Enabled = false; }
-                    catch (Exception ex) { Trace.WriteLine("Could not pause alternate transport: " + ex.Message); }
-                }
-            }
-
-            // Always notify the UI, including when a valid connection has limited metadata.
-            OnConnected(caller);
         }
 
         public static bool SystemRequiresReflash()
