@@ -43,6 +43,13 @@ jobs:
           $xml = $xml.Replace('<Version>3.9.3</Version>', '<Version>1.0.0</Version>')
           $xml = $xml.Replace('https://github.com/TeamShinkansen/Hakchi2-CE', 'https://github.com/Plutana-eng-hash/SNES-plt')
           Set-Content -Path $project -Value $xml -Encoding UTF8
+          # Ensure the destination exists before Hakchi's post-build tar pipeline.
+          # Some MSBuild configurations do not create OutDir before that target runs.
+          $xml = Get-Content $project -Raw
+          if ($xml -notmatch 'Name="SNESpltEnsureOutputDirectory"') {
+            $xml = $xml.Replace('</Project>', '  <Target Name="SNESpltEnsureOutputDirectory" BeforeTargets="PostBuild"><MakeDir Directories="$(OutDir)" /></Target>' + [Environment]::NewLine + '</Project>')
+          }
+          Set-Content -Path $project -Value $xml -Encoding UTF8
 
           # Persist imported source to the repository. Rebase onto the latest
           # branch tip first so a concurrent README/workflow commit cannot cause
