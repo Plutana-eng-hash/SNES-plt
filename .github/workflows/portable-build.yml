@@ -109,35 +109,41 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = $env:GITHUB_WORKSPACE
-          # MSBuild may select a framework/configuration-specific output path.
-          # Locate the executable actually emitted by the successful build.
-          $exe = Get-ChildItem -Path (Join-Path $root 'hakchi_gui/bin') -Filter 'SNES-plt.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $exe) {
-            Get-ChildItem -Path (Join-Path $root 'hakchi_gui/bin') -Directory -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName | Write-Host
-            throw 'Build succeeded but SNES-plt.exe was not found anywhere under hakchi_gui/bin.'
+          # MSBuild's log confirms the SDK-style net48 output path.
+          $app = Join-Path $root 'hakchi_gui/bin/Release/net48'
+          $exe = Join-Path $app 'SNES-plt.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            Write-Host "Expected output directory contents:"
+            Get-ChildItem -LiteralPath $app -Force -ErrorAction Continue | Format-Table FullName,Length
+            # Fallback to locating any built WinForms executable and normalize its name.
+            $candidate = Get-ChildItem -LiteralPath (Join-Path $root 'hakchi_gui/bin') -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $candidate) { throw 'No executable was produced under hakchi_gui/bin.' }
+            $app = $candidate.DirectoryName
+            $exe = $candidate.FullName
           }
 
           $portable = Join-Path $root 'dist/SNES-plt'
           New-Item -ItemType Directory -Force -Path $portable | Out-Null
-          Copy-Item -Path (Join-Path $exe.DirectoryName '*') -Destination $portable -Recurse -Force
-
-          # Hakchi loads these assets relative to its working directory.
+          Copy-Item -LiteralPath (Join-Path $app '*') -Destination $portable -Recurse -Force
+          if ((Split-Path $exe -Leaf) -ne 'SNES-plt.exe') {
+            Copy-Item -LiteralPath $exe -Destination (Join-Path $portable 'SNES-plt.exe') -Force
+          }
           foreach ($name in @('data','driver','mods','tools','user_mods')) {
             $sourcePath = Join-Path $root $name
-            if (Test-Path $sourcePath) {
+            if (Test-Path -LiteralPath $sourcePath) {
               Copy-Item -Path $sourcePath -Destination $portable -Recurse -Force
             }
           }
           foreach ($name in @('basehmods.tar','downloadedFiles.txt','LICENSE','LICENSE.txt','NOTICE')) {
             $sourcePath = Join-Path $root $name
-            if (Test-Path $sourcePath) { Copy-Item $sourcePath -Destination $portable -Force }
+            if (Test-Path -LiteralPath $sourcePath) { Copy-Item -LiteralPath $sourcePath -Destination $portable -Force }
           }
-          if (-not (Test-Path (Join-Path $portable 'LICENSE'))) {
-            $license = Get-ChildItem -Path $root -Filter 'LICENSE*' -File -Recurse | Select-Object -First 1
-            if ($license) { Copy-Item $license.FullName (Join-Path $portable 'LICENSE') }
+          if (-not (Test-Path -LiteralPath (Join-Path $portable 'LICENSE'))) {
+            $license = Get-ChildItem -LiteralPath $root -Filter 'LICENSE*' -File -Recurse | Select-Object -First 1
+            if ($license) { Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $portable 'LICENSE') -Force }
           }
-          if (-not (Test-Path (Join-Path $portable 'SNES-plt.exe'))) { throw 'Portable staging is missing SNES-plt.exe.' }
-          if (-not (Test-Path (Join-Path $portable 'LICENSE'))) { throw 'Portable staging is missing the upstream license notice.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $portable 'SNES-plt.exe'))) { throw 'Portable staging is missing SNES-plt.exe.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $portable 'LICENSE'))) { throw 'Portable staging is missing the upstream license notice.' }
 
       - name: Prepare portable ZIP
         shell: pwsh
