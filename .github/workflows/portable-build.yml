@@ -1,0 +1,95 @@
+name: SNES-plt portable build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snes-plt-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  import-and-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout SNES-plt
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Import Hakchi2 CE source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'Hakchi2-CE'
+          git clone --depth 1 --branch mainline --recurse-submodules https://github.com/TeamShinkansen/Hakchi2-CE.git $source
+          if ($LASTEXITCODE -ne 0) { throw 'Could not clone Hakchi2 CE and its submodules.' }
+
+          # Keep this project workflow while importing the upstream source tree.
+          robocopy $source $env:GITHUB_WORKSPACE /E /XD .git /XF LICENSE
+          if ($LASTEXITCODE -ge 8) { throw "Source import failed (robocopy exit $LASTEXITCODE)." }
+
+          # Retain upstream licensing/copyright notices; do not strip source notices.
+          if (-not (Test-Path 'LICENSE')) {
+            Copy-Item (Join-Path $source 'LICENSE') 'LICENSE'
+          }
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m 'Import Hakchi2 CE source'
+            git push origin HEAD:${{ github.ref_name }}
+          }
+
+      - name: Install NSIS
+        uses: repolevedavaj/install-nsis@v1.0.2
+        with:
+          nsis-version: '3.10'
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '3.0.x'
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Set up NuGet
+        uses: NuGet/setup-nuget@v2
+
+      - name: Restore packages
+        run: nuget restore hakchi_gui.sln
+
+      - name: Create optional API key file
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'hakchi_gui/ApiKeys' | Out-Null
+          Set-Content -Path 'hakchi_gui/ApiKeys/TheGamesDB.txt' -Value "${{ secrets.GAMESDB_API_KEY }}" -NoNewline
+
+      - name: Build portable application
+        shell: pwsh
+        run: |
+          msbuild 'Installer/Installer.vcxproj' /p:SolutionDir="$env:GITHUB_WORKSPACE\" /p:SolutionPath="$env:GITHUB_WORKSPACE\hakchi_gui.sln" /p:Platform='Any CPU' /p:Configuration=Debug
+          if ($LASTEXITCODE -ne 0) { throw 'Hakchi2 CE build failed.' }
+
+      - name: Prepare portable ZIP
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:GITHUB_WORKSPACE 'hakchi_gui/bin/Debug/net48'
+          if (-not (Test-Path (Join-Path $app 'hakchi.exe'))) { throw 'Build completed without producing hakchi.exe.' }
+          $out = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Compress-Archive -Path (Join-Path $app '*') -DestinationPath (Join-Path $out 'SNES-plt-portable.zip') -Force
+
+      - name: Upload portable build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SNES-plt-portable
+          path: dist/SNES-plt-portable.zip
+          if-no-files-found: error
