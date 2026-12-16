@@ -5,6 +5,7 @@ namespace com.clusterrr.ssh
 {
     public class Device
     {
+        public string Instance;
         public IList<IPAddress> Addresses;
         public ushort Port;
         public string UniqueID;
