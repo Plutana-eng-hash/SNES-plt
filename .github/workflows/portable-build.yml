@@ -109,41 +109,54 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = $env:GITHUB_WORKSPACE
-          # MSBuild's log confirms the SDK-style net48 output path.
-          $app = Join-Path $root 'hakchi_gui/bin/Release/net48'
-          $exe = Join-Path $app 'SNES-plt.exe'
+          $bin = Join-Path $root 'hakchi_gui/bin'
+          # Only accept the application executable. The runtime also contains
+          # helper EXEs (for example classic_driver.exe), which must never be
+          # mistaken for the launcher.
+          $exe = Join-Path $bin 'Release/net48/SNES-plt.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-            Write-Host "Expected output directory contents:"
-            Get-ChildItem -LiteralPath $app -Force -ErrorAction Continue | Format-Table FullName,Length
-            # Fallback to locating any built WinForms executable and normalize its name.
-            $candidate = Get-ChildItem -LiteralPath (Join-Path $root 'hakchi_gui/bin') -Filter '*.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if (-not $candidate) { throw 'No executable was produced under hakchi_gui/bin.' }
-            $app = $candidate.DirectoryName
-            $exe = $candidate.FullName
+            $matches = @(Get-ChildItem -Path $bin -Filter 'SNES-plt.exe' -File -Recurse -ErrorAction SilentlyContinue)
+            if ($matches.Count -eq 0) {
+              Get-ChildItem -Path $bin -File -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -First 100 FullName,Length | Format-Table -AutoSize
+              throw 'The build log reported SNES-plt.exe, but the application executable is missing from hakchi_gui/bin.'
+            }
+            $exe = $matches[0].FullName
           }
-
+          $app = Split-Path -Parent $exe
           $portable = Join-Path $root 'dist/SNES-plt'
           New-Item -ItemType Directory -Force -Path $portable | Out-Null
-          Copy-Item -LiteralPath (Join-Path $app '*') -Destination $portable -Recurse -Force
-          if ((Split-Path $exe -Leaf) -ne 'SNES-plt.exe') {
-            Copy-Item -LiteralPath $exe -Destination (Join-Path $portable 'SNES-plt.exe') -Force
-          }
+
+          # Enumerate actual children; do not pass a wildcard to -LiteralPath.
+          Get-ChildItem -LiteralPath $app -Force |
+            Copy-Item -Destination $portable -Recurse -Force
+
           foreach ($name in @('data','driver','mods','tools','user_mods')) {
             $sourcePath = Join-Path $root $name
-            if (Test-Path -LiteralPath $sourcePath) {
-              Copy-Item -Path $sourcePath -Destination $portable -Recurse -Force
+            $destinationPath = Join-Path $portable $name
+            if ((Test-Path -LiteralPath $sourcePath) -and
+                -not (Test-Path -LiteralPath $destinationPath)) {
+              Copy-Item -LiteralPath $sourcePath -Destination $portable -Recurse -Force
             }
           }
           foreach ($name in @('basehmods.tar','downloadedFiles.txt','LICENSE','LICENSE.txt','NOTICE')) {
             $sourcePath = Join-Path $root $name
-            if (Test-Path -LiteralPath $sourcePath) { Copy-Item -LiteralPath $sourcePath -Destination $portable -Force }
+            if ((Test-Path -LiteralPath $sourcePath) -and
+                -not (Test-Path -LiteralPath (Join-Path $portable $name))) {
+              Copy-Item -LiteralPath $sourcePath -Destination $portable -Force
+            }
           }
           if (-not (Test-Path -LiteralPath (Join-Path $portable 'LICENSE'))) {
-            $license = Get-ChildItem -LiteralPath $root -Filter 'LICENSE*' -File -Recurse | Select-Object -First 1
+            $license = Get-ChildItem -Path $root -Filter 'LICENSE*' -File -Recurse |
+              Where-Object { $_.FullName -notlike '*\\.git\\*' } | Select-Object -First 1
             if ($license) { Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $portable 'LICENSE') -Force }
           }
-          if (-not (Test-Path -LiteralPath (Join-Path $portable 'SNES-plt.exe'))) { throw 'Portable staging is missing SNES-plt.exe.' }
-          if (-not (Test-Path -LiteralPath (Join-Path $portable 'LICENSE'))) { throw 'Portable staging is missing the upstream license notice.' }
+          if (-not (Test-Path -LiteralPath (Join-Path $portable 'SNES-plt.exe'))) {
+            throw 'Portable staging is missing SNES-plt.exe.'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $portable 'LICENSE'))) {
+            throw 'Portable staging is missing the upstream license notice.'
+          }
 
       - name: Prepare portable ZIP
         shell: pwsh
