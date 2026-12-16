@@ -109,27 +109,27 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = $env:GITHUB_WORKSPACE
-          $bin = Join-Path $root 'hakchi_gui/bin'
-          # Only accept the application executable. The runtime also contains
-          # helper EXEs (for example classic_driver.exe), which must never be
-          # mistaken for the launcher.
-          $exe = Join-Path $bin 'Release/net48/SNES-plt.exe'
-          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
-            $matches = @(Get-ChildItem -Path $bin -Filter 'SNES-plt.exe' -File -Recurse -ErrorAction SilentlyContinue)
-            if ($matches.Count -eq 0) {
-              Get-ChildItem -Path $bin -File -Recurse -ErrorAction SilentlyContinue |
-                Select-Object -First 100 FullName,Length | Format-Table -AutoSize
-              throw 'The build log reported SNES-plt.exe, but the application executable is missing from hakchi_gui/bin.'
+          $expected = Join-Path $root 'hakchi_gui/bin/Release/net48/SNES-plt.exe'
+          # MSBuild reports the output path, but Hakchi's post-build targets can
+          # relocate files. Search the whole workspace for the exact app name.
+          if (Test-Path -LiteralPath $expected -PathType Leaf) {
+            $exe = Get-Item -LiteralPath $expected
+          } else {
+            $found = @(Get-ChildItem -Path $root -Filter 'SNES-plt.exe' -File -Recurse -Force -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' })
+            if ($found.Count -eq 0) {
+              Write-Host 'Executable search results:'
+              Get-ChildItem -Path (Join-Path $root 'hakchi_gui/bin') -File -Recurse -Force |
+                Select-Object FullName,Length | Format-Table -AutoSize
+              throw 'SNES-plt.exe was not present anywhere in the workspace after MSBuild completed.'
             }
-            $exe = $matches[0].FullName
+            $exe = $found[0]
           }
-          $app = Split-Path -Parent $exe
+
+          $app = $exe.DirectoryName
           $portable = Join-Path $root 'dist/SNES-plt'
           New-Item -ItemType Directory -Force -Path $portable | Out-Null
-
-          # Enumerate actual children; do not pass a wildcard to -LiteralPath.
-          Get-ChildItem -LiteralPath $app -Force |
-            Copy-Item -Destination $portable -Recurse -Force
+          Get-ChildItem -LiteralPath $app -Force | Copy-Item -Destination $portable -Recurse -Force
 
           foreach ($name in @('data','driver','mods','tools','user_mods')) {
             $sourcePath = Join-Path $root $name
@@ -148,7 +148,7 @@ jobs:
           }
           if (-not (Test-Path -LiteralPath (Join-Path $portable 'LICENSE'))) {
             $license = Get-ChildItem -Path $root -Filter 'LICENSE*' -File -Recurse |
-              Where-Object { $_.FullName -notlike '*\\.git\\*' } | Select-Object -First 1
+              Where-Object { $_.FullName -notmatch '[\\/]\.git[\\/]' } | Select-Object -First 1
             if ($license) { Copy-Item -LiteralPath $license.FullName -Destination (Join-Path $portable 'LICENSE') -Force }
           }
           if (-not (Test-Path -LiteralPath (Join-Path $portable 'SNES-plt.exe'))) {
