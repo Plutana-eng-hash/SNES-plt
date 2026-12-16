@@ -1,4 +1,4 @@
-#pragma warning disable 0618
+﻿#pragma warning disable 0618
 using com.clusterrr.hakchi_gui.Properties;
 using Microsoft.Win32.SafeHandles;
 using SpineGen.DrawingBitmaps;
@@ -343,4 +343,3 @@ namespace com.clusterrr.hakchi_gui
 
     }
 }
-
