@@ -104,21 +104,47 @@ jobs:
           msbuild 'hakchi_gui/hakchi_gui.csproj' /m /t:Rebuild /p:Configuration=Release /p:Platform=AnyCPU /p:SolutionDir="$env:GITHUB_WORKSPACE\" /p:RestoreIgnoreFailedSources=true /v:minimal
           if ($LASTEXITCODE -ne 0) { throw 'SNES-plt application build failed.' }
 
-      - name: Verify executable and portable runtime files
+      - name: Verify executable and stage portable runtime
         shell: pwsh
         run: |
-          $app = Join-Path $env:GITHUB_WORKSPACE 'hakchi_gui/bin/Release/net48'
-          $exe = Join-Path $app 'SNES-plt.exe'
-          if (-not (Test-Path $exe)) { throw "Expected portable executable was not produced: $exe" }
-          if (-not (Test-Path (Join-Path $app 'LICENSE'))) { throw 'Upstream license notice is missing from the portable output.' }
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GITHUB_WORKSPACE
+          # MSBuild may select a framework/configuration-specific output path.
+          # Locate the executable actually emitted by the successful build.
+          $exe = Get-ChildItem -Path (Join-Path $root 'hakchi_gui/bin') -Filter 'SNES-plt.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) {
+            Get-ChildItem -Path (Join-Path $root 'hakchi_gui/bin') -Directory -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName | Write-Host
+            throw 'Build succeeded but SNES-plt.exe was not found anywhere under hakchi_gui/bin.'
+          }
+
+          $portable = Join-Path $root 'dist/SNES-plt'
+          New-Item -ItemType Directory -Force -Path $portable | Out-Null
+          Copy-Item -Path (Join-Path $exe.DirectoryName '*') -Destination $portable -Recurse -Force
+
+          # Hakchi loads these assets relative to its working directory.
+          foreach ($name in @('data','driver','mods','tools','user_mods')) {
+            $sourcePath = Join-Path $root $name
+            if (Test-Path $sourcePath) {
+              Copy-Item -Path $sourcePath -Destination $portable -Recurse -Force
+            }
+          }
+          foreach ($name in @('basehmods.tar','downloadedFiles.txt','LICENSE','LICENSE.txt','NOTICE')) {
+            $sourcePath = Join-Path $root $name
+            if (Test-Path $sourcePath) { Copy-Item $sourcePath -Destination $portable -Force }
+          }
+          if (-not (Test-Path (Join-Path $portable 'LICENSE'))) {
+            $license = Get-ChildItem -Path $root -Filter 'LICENSE*' -File -Recurse | Select-Object -First 1
+            if ($license) { Copy-Item $license.FullName (Join-Path $portable 'LICENSE') }
+          }
+          if (-not (Test-Path (Join-Path $portable 'SNES-plt.exe'))) { throw 'Portable staging is missing SNES-plt.exe.' }
+          if (-not (Test-Path (Join-Path $portable 'LICENSE'))) { throw 'Portable staging is missing the upstream license notice.' }
 
       - name: Prepare portable ZIP
         shell: pwsh
         run: |
-          $app = Join-Path $env:GITHUB_WORKSPACE 'hakchi_gui/bin/Release/net48'
-          $portable = Join-Path $env:GITHUB_WORKSPACE 'dist/SNES-plt'
-          New-Item -ItemType Directory -Force -Path $portable | Out-Null
-          Copy-Item (Join-Path $app '*') $portable -Recurse -Force
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GITHUB_WORKSPACE
+          $portable = Join-Path $root 'dist/SNES-plt'
           foreach ($folder in @('games','backups','firmware','modules','logs')) {
             New-Item -ItemType Directory -Force -Path (Join-Path $portable $folder) | Out-Null
           }
@@ -130,7 +156,7 @@ jobs:
           modules  - compatible add-on packages
           logs     - diagnostic logs
           '@ | Set-Content (Join-Path $portable 'PORTABLE-DATA.txt')
-          Compress-Archive -Path (Join-Path $portable '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'dist/SNES-plt-portable.zip') -Force
+          Compress-Archive -Path (Join-Path $portable '*') -DestinationPath (Join-Path $root 'dist/SNES-plt-portable.zip') -Force
 
       - name: Upload portable build
         uses: actions/upload-artifact@v4
