@@ -132,41 +132,34 @@ namespace com.clusterrr.ssh
 
         public void Connect()
         {
-            string targetAddress = IPAddress;
-            int? targetPort = port;
-            if (IsOnline || string.IsNullOrWhiteSpace(targetAddress) ||
-                targetAddress == "0.0.0.0" || !targetPort.HasValue || targetPort.Value <= 0)
+            if (IsOnline || string.IsNullOrEmpty(IPAddress) || IPAddress == "0.0.0.0")
                 return;
 
             try
             {
                 if (sshClient == null)
                 {
-                    sshClient = new SshClient(targetAddress, targetPort.Value, username, password);
+                    sshClient = new SshClient(IPAddress, port.Value, username, password);
                     sshClient.ErrorOccurred += SshClient_OnError;
                 }
                 if (!sshClient.IsConnected)
+                {
                     sshClient.Connect();
-
+                }
                 Trace.WriteLine("SSH shell connected");
-                Trace.WriteLine("IP Address: " + targetAddress);
-                Trace.WriteLine("Encryption: " + sshClient.ConnectionInfo.CurrentServerEncryption);
+                Trace.WriteLine($"IP Address: {IPAddress}");
+                Trace.WriteLine($"Encryption: {sshClient.ConnectionInfo.CurrentServerEncryption}");
             }
             catch (Exception ex)
             {
-                // The constructor itself can fail, so do not dereference sshClient in
-                // the error handler. Preserve the endpoint in the log for diagnostics.
-                Trace.WriteLine(string.Format("Unable to connect to SSH server at {0}:{1} ({2})",
-                    targetAddress, targetPort.HasValue ? targetPort.Value.ToString() : "unknown", ex.Message));
-                try { sshClient?.Dispose(); } catch { }
+                Debug.WriteLine(string.Format("Unable to connect to SSH server at {0}:{1} ({2})", sshClient.ConnectionInfo.Host, sshClient.ConnectionInfo.Port, ex.Message));
                 sshClient = null;
                 IPAddress = null;
                 port = null;
                 return;
             }
 
-            if (listeners != null)
-                listeners.ForEach(l => l.Cycle());
+            listeners.ForEach(l => l.Cycle());
             hasConnected = true;
             OnConnected(this);
         }
