@@ -65,6 +65,22 @@ jobs:
       - name: Set up MSBuild
         uses: microsoft/setup-msbuild@v2
 
+      - name: Prepare Windows build scripts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:GITHUB_WORKSPACE 'tools'
+          $busybox = Join-Path $tools 'busybox.exe'
+          if (-not (Test-Path $busybox)) { throw "Hakchi BusyBox tool is missing: $busybox" }
+          # MSBuild Exec runs through cmd.exe. Use the Windows executable name
+          # rather than the Unix-style ./busybox spelling in upstream targets.
+          $project = Join-Path $env:GITHUB_WORKSPACE 'hakchi_gui/hakchi_gui.csproj'
+          $xml = Get-Content $project -Raw
+          $xml = $xml.Replace('./busybox', 'busybox.exe')
+          $xml = $xml.Replace('&quot;busybox&quot;', 'busybox.exe')
+          Set-Content -Path $project -Value $xml -Encoding UTF8
+          Add-Content -Path $env:GITHUB_PATH -Value $tools
+
       - name: Restore NuGet packages
         shell: pwsh
         run: |
@@ -77,6 +93,7 @@ jobs:
           # Hakchi's pre/post-build scripts execute BusyBox from the repository
           # tools folder through $(SolutionDir), so set it explicitly when
           # building the project directly rather than through a .sln file.
+          $env:PATH = (Join-Path $env:GITHUB_WORKSPACE 'tools') + ';' + $env:PATH
           msbuild 'hakchi_gui/hakchi_gui.csproj' /m /t:Rebuild /p:Configuration=Release /p:Platform=AnyCPU /p:SolutionDir="$env:GITHUB_WORKSPACE\" /p:RestoreIgnoreFailedSources=true /v:minimal
           if ($LASTEXITCODE -ne 0) { throw 'SNES-plt application build failed.' }
 
